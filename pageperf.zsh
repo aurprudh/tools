@@ -7,6 +7,7 @@
 # Options:
 #
 #   --cachebreak
+#   --export FILE
 #   --file FILE
 #   --limit N
 #   --log
@@ -21,6 +22,10 @@
 # Examples:
 #
 #   pageperf "https://example.com"
+#
+#   pageperf --file urls.txt --repeat 10 --cachebreak --export before.json
+#   pageperf --file urls.txt --repeat 10 --cachebreak --export after.json
+#   Open pageperf-compare.html locally and select both JSON files.
 #
 #   pageperf --sitemap "https://example.com/sitemap.xml" --limit 100 --report
 #
@@ -59,7 +64,7 @@
 # ----------------------------------------------------------------------------
 
 pageperf() {
-  local version="1.0.0"
+  local version="1.1.0"
   local arg
 
   for arg in "$@"; do
@@ -338,6 +343,62 @@ _pageperf_sitemap_urls() {
 
 
 # ----------------------------------------------------------------------------
+# Export completed URL averages without depending on an external JSON tool.
+# Write atomically so an interrupted export cannot destroy a previous report.
+# ----------------------------------------------------------------------------
+
+_pageperf_export() {
+  local destination="$1" results="$2" started="$3" ended="$4"
+  local repeats="$5" cachebreak="$6" selected="$7" completed="$8" resumed="$9"
+  local temporary
+
+  temporary="$(mktemp "${destination}.tmp.XXXXXX")" || {
+    echo "Error: unable to create JSON export: $destination" >&2
+    return 1
+  }
+
+  if LC_ALL=C awk -F '\t' \
+    -v started="$started" -v ended="$ended" -v repeats="$repeats" \
+    -v cachebreak="$cachebreak" -v selected="$selected" \
+    -v completed="$completed" -v resumed="$resumed" '
+    function quote(value,    result, i, character) {
+      result = "\""
+      for (i = 1; i <= length(value); i++) {
+        character = substr(value, i, 1)
+        if (character == "\\") result = result "\\\\"
+        else if (character == "\"") result = result "\\\""
+        else if (character in controls) result = result controls[character]
+        else result = result character
+      }
+      return result "\""
+    }
+    BEGIN {
+      for (i = 1; i < 32; i++) controls[sprintf("%c", i)] = sprintf("\\u%04x", i)
+      printf "{\n  \"schemaVersion\": 1,\n"
+      printf "  \"startedAt\": %s,\n  \"endedAt\": %s,\n", quote(started), quote(ended)
+      printf "  \"resumed\": %s,\n", (resumed ? "true" : "false")
+      printf "  \"options\": {\"repeat\": %d, \"cachebreak\": %s},\n", repeats, (cachebreak ? "true" : "false")
+      printf "  \"selectedUrls\": %d,\n  \"completedUrls\": %d,\n", selected, completed
+      printf "  \"complete\": %s,\n  \"pages\": [", (completed == selected ? "true" : "false")
+    }
+    NF {
+      printf "%s\n    {\"url\": %s, \"sizeBytes\": %s, \"connectSeconds\": %s, \"ttfbSeconds\": %s, \"totalSeconds\": %s, \"runs\": %d, \"httpStatus\": %s}",
+        (count++ ? "," : ""), quote($1), $2, $3, $4, $5, $6, (NF >= 7 ? $7 + 0 : "null")
+    }
+    END { printf "\n  ]\n}\n" }
+  ' "$results" > "$temporary" && mv -f -- "$temporary" "$destination"; then
+    echo "JSON export created: $destination"
+  else
+    rm -f -- "$temporary"
+    echo "Error: unable to write JSON export: $destination. Checkpoint files retained." >&2
+    return 1
+  fi
+
+  return 0
+}
+
+
+# ----------------------------------------------------------------------------
 # Internal scan function
 # ----------------------------------------------------------------------------
 
@@ -364,6 +425,7 @@ _pageperf_run() {
   local -a limit_option
   local -a repeat_option
   local -a slowest_option
+  local -a export_option
 
   zparseopts -D -E -- \
     -cachebreak=cachebreak \
@@ -375,7 +437,8 @@ _pageperf_run() {
     -sitemap:=sitemap_option \
     -limit:=limit_option \
     -repeat:=repeat_option \
-    -slowest:=slowest_option
+    -slowest:=slowest_option \
+    -export:=export_option || return 1
 
   local filename=""
   local sitemap_url=""
@@ -383,6 +446,7 @@ _pageperf_run() {
   local limit_count=0
   local repeat_count=1
   local slowest_count=0
+  local export_file=""
 
   local -a urls
   local -a curl_options
@@ -413,6 +477,14 @@ _pageperf_run() {
 
   if (( ${#slowest_option} )); then
     slowest_count="${slowest_option[2]}"
+  fi
+
+  if (( ${#export_option} )); then
+    export_file="${export_option[2]}"
+    if [[ -z "$export_file" || -d "$export_file" ]]; then
+      echo "Error: --export requires an output file."
+      return 1
+    fi
   fi
 
   # --------------------------------------------------------------------------
@@ -530,6 +602,7 @@ _pageperf_run() {
     echo ""
     echo "Options:"
     echo "  --cachebreak        Add a unique cache-break parameter"
+    echo "  --export FILE       Save scan averages and options as JSON for pageperf-compare.html"
     echo "  --file FILE         Read URLs from a file"
     echo "  --limit N           Scan only the first N valid URLs"
     echo "                      Use 0 or omit the option for no limit"
@@ -569,6 +642,7 @@ _pageperf_run() {
   #   average TTFB
   #   average total time
   #   successful runs
+  #   last HTTP status (absent in checkpoints created before version 1.1)
   # --------------------------------------------------------------------------
 
   local checkpoint_base
@@ -589,6 +663,16 @@ _pageperf_run() {
   state_file="${checkpoint_base}.pageperf.state"
   config_file="${checkpoint_base}.pageperf.config"
   results_file="${checkpoint_base}.pageperf.results"
+
+  if [[ -n "$export_file" ]]; then
+    local protected_file
+    for protected_file in "$filename" "$state_file" "$config_file" "$results_file"; do
+      if [[ -n "$protected_file" && "${export_file:A}" == "${protected_file:A}" ]]; then
+        echo "Error: --export must not overwrite the input or checkpoint files."
+        return 1
+      fi
+    done
+  fi
 
   # --------------------------------------------------------------------------
   # Initialize or resume checkpoint
@@ -937,20 +1021,36 @@ _pageperf_run() {
     # Save result, then mark the URL as completed.
     # ------------------------------------------------------------------------
 
-    LC_ALL=C printf "%s\t%.6f\t%.6f\t%.6f\t%.6f\t%d\n" \
+    LC_ALL=C printf "%s\t%.6f\t%.6f\t%.6f\t%.6f\t%d\t%s\n" \
       "$url" \
       "$avg_size" \
       "$avg_connect" \
       "$avg_ttfb" \
       "$avg_total" \
-      "$successful_runs" >> "$results_file"
+      "$successful_runs" \
+      "$last_http_code" >> "$results_file"
 
     printf "%s\n" "$url" >> "$state_file"
   done
 
   # --------------------------------------------------------------------------
-  # Check available results
+  # Export before checkpoint cleanup, including partial scans.
   # --------------------------------------------------------------------------
+
+  local completed_selected_count=0
+  for url in "${urls[@]}"; do
+    if grep -Fqx -- "$url" "$state_file"; then
+      (( completed_selected_count++ ))
+    fi
+  done
+  scan_end_timestamp="$(date '+%Y-%m-%d %H:%M:%S')"
+
+  if [[ -n "$export_file" ]]; then
+    _pageperf_export "$export_file" "$results_file" \
+      "$scan_start_timestamp" "$scan_end_timestamp" "$repeat_count" \
+      "$cachebreak_enabled" "$total_urls" "$completed_selected_count" \
+      "${#resume}" || return 1
+  fi
 
   if [[ ! -s "$results_file" ]]; then
     echo ""
@@ -1114,23 +1214,6 @@ _pageperf_run() {
   # --------------------------------------------------------------------------
   # Determine whether the selected scan is complete
   # --------------------------------------------------------------------------
-
-  local final_completed_count=0
-  local completed_selected_count=0
-
-  # Count every completed URL in the persistent state.
-  final_completed_count=$(
-    LC_ALL=C awk 'NF { count++ } END { print count + 0 }' "$state_file"
-  )
-
-  # Count only completed URLs that belong to the current URL selection.
-  for url in "${urls[@]}"; do
-    if grep -Fqx -- "$url" "$state_file"; then
-      (( completed_selected_count++ ))
-    fi
-  done
-
-  scan_end_timestamp="$(date '+%Y-%m-%d %H:%M:%S')"
 
   echo ""
   echo "============================================================"
