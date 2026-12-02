@@ -1,0 +1,424 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; img-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Pageperf — Avant / Après</title>
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, sans-serif; color: #e5ecfa; background: #0b1220; }
+    * { box-sizing: border-box; }
+    body { max-width: 1480px; margin: auto; padding: 24px 14px; }
+    h1 { margin-bottom: 8px; }
+    h2 { font-size: 1.2rem; margin: 10px 0 18px; }
+    p { line-height: 1.6; }
+    .muted, small { color: #aebdd3; }
+    .imports, .summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .summary { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    section, details, .card { background: #131f31; border: 1px solid #2a405e; border-radius: 12px; padding: 16px; margin: 20px 0; }
+    details > summary { cursor: pointer; }
+    details > summary h2 { display: inline; margin: 0; }
+    .summary .card { background: #19263a; }
+    .imports .card, .summary .card { margin: 0; min-width: 0; }
+    label { display: block; font-weight: 600; }
+    input, select { font: inherit; max-width: 100%; padding: 8px; }
+    input[type=file] { display: block; margin-top: 12px; }
+    .metadata { overflow-wrap: anywhere; font-size: .9rem; }
+    .error { color: #ff91a1; }
+    #warnings { background: #332c1b; border-color: #8d7440; color: #f9dfa5; }
+    #warnings p { margin: 6px 0; }
+    .value { display: block; font-weight: 750; font-size: clamp(1.15rem, 2vw, 1.65rem); margin: 8px 0; letter-spacing: -.03em; }
+    .positive { color: #44e2ac; }
+    .negative { color: #ff91a1; }
+    .summary small { font-size: .75rem; }
+    .summary small.positive, .summary small.negative { font-weight: 700; }
+    .controls { display: flex; flex-wrap: wrap; gap: 16px; }
+    .controls label { font-size: .9rem; }
+    .controls input, .controls select { display: block; margin-top: 6px; border: 1px solid #395170; border-radius: 6px; background: #0e1929; color: inherit; }
+    .controls label:nth-child(2) { flex: 1; min-width: 180px; }
+    .controls input { width: 100%; }
+    .chart-options { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 14px 16px; margin: 16px 0 22px; background: #1d3049; border: 1px solid #496789; border-radius: 9px; }
+    .chart-options > p { margin: 0; }
+    .chart-options .controls { flex: 0 0 auto; }
+    :focus-visible { outline: 2px solid #82caff; outline-offset: 3px; }
+    .legend { display: flex; gap: 16px; font-size: .75rem; color: #b7c5d9; }
+    .legend span::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; background: #ff9865; }
+    .legend .after::before { background: #37cfae; }
+    .chart-row { display: grid; grid-template-columns: 180px minmax(0, 1fr) 70px; gap: 10px; align-items: center; margin: 9px 0; }
+    .chart-label { overflow-wrap: anywhere; font-size: .82rem; }
+    .bar-track { background: #23334a; height: 14px; border-radius: 8px; overflow: hidden; }
+    .bar { height: 100%; border-radius: inherit; background: #44dca6; }
+    .bar.regression { background: #ff8397; }
+    .bar-value { text-align: right; font-size: .82rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .mini-bars { width: 136px; display: grid; gap: 4px; }
+    .mini-bar { height: 7px; border-radius: 4px; background: #ff9865; }
+    .mini-bar.after { background: #37cfae; }
+    .table-wrap { overflow-x: auto; }
+    table { border-collapse: collapse; width: 100%; font-size: .9rem; }
+    th, td { padding: 12px 10px; text-align: left; border-bottom: 1px solid #29394f; font-variant-numeric: tabular-nums; }
+    th { white-space: nowrap; color: #aebdd3; font-size: .8rem; }
+    .sort-button { border: 0; padding: 0; background: none; color: inherit; font: inherit; font-weight: inherit; cursor: pointer; }
+    th[aria-sort="ascending"] .sort-button::after { content: " \2191"; }
+    th[aria-sort="descending"] .sort-button::after { content: " \2193"; }
+    th:first-child, td:first-child { width: 24%; min-width: 220px; max-width: 300px; overflow-wrap: anywhere; }
+    td:not(:first-child) { white-space: nowrap; }
+    td small { display: block; margin-top: 4px; font-size: .65rem; white-space: normal; color: #9cacc4; }
+    .page-name { color: #87ccff; font-weight: 500; }
+    .page-state { color: #f9dfa5; }
+    td.positive, td.negative { font-weight: 700; }
+    caption { text-align: left; color: #aebdd3; font-size: .75rem; padding-bottom: 12px; }
+    tbody tr:hover { background: #19283c; }
+    [hidden] { display: none !important; }
+    @media (max-width: 1000px) {
+      .summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 600px) {
+      .imports, .summary { grid-template-columns: 1fr; }
+      .chart-options { align-items: flex-start; flex-direction: column; }
+      .chart-row { grid-template-columns: minmax(0, 1fr) 64px; gap: 6px; margin: 16px 0; }
+      .chart-label { grid-column: 1 / -1; }
+    }
+    @media print { body { padding: 0; } .imports, .controls { display: none; } section, details, .card { break-inside: avoid; } }
+  </style>
+</head>
+<body>
+  <h1>Pageperf — Avant / Après</h1>
+  <p class="muted">Chargez deux exports JSON pour comparer les mêmes URL. Les fichiers restent dans votre navigateur : aucun envoi, aucune dépendance externe.</p>
+  <div class="imports">
+    <div class="card">
+      <label for="before">Avant — référence</label>
+      <input id="before" type="file" accept=".json,application/json" aria-describedby="before-info">
+      <p id="before-info" class="metadata" role="status">Aucun fichier chargé.</p>
+    </div>
+    <div class="card">
+      <label for="after">Après — nouvelle mesure</label>
+      <input id="after" type="file" accept=".json,application/json" aria-describedby="after-info">
+      <p id="after-info" class="metadata" role="status">Aucun fichier chargé.</p>
+    </div>
+  </div>
+  <section id="warnings" role="status" hidden></section>
+  <p id="empty">Sélectionnez les deux fichiers pour afficher la comparaison.</p>
+  <main id="comparison" hidden>
+    <section class="controls" aria-label="Options de comparaison">
+      <label for="metric">Mesure
+        <select id="metric">
+          <option value="ttfbSeconds">TTFB</option>
+          <option value="totalSeconds">Temps total</option>
+          <option value="connectSeconds">Temps de connexion</option>
+          <option value="sizeBytes">Taille téléchargée</option>
+        </select>
+      </label>
+      <label for="filter">Filtrer les URL<input id="filter" type="search" placeholder="Ex. /events"></label>
+    </section>
+    <div id="summary" class="summary" aria-live="polite"></div>
+    <p id="scope" class="muted"></p>
+    <details open>
+      <summary><h2 id="chart-title">Gains relatifs de TTFB</h2></summary>
+      <div class="chart-options">
+        <p class="muted">Variation après / avant : baisse en vert, hausse en rose. Échelle de 0 à 100 % en valeur absolue ; les hausses supérieures à 100 % sont plafonnées visuellement. Une référence nulle ne permet pas de calculer un pourcentage.</p>
+        <div class="controls" aria-label="Options du graphique">
+          <label for="sort">Trier le graphique
+            <select id="sort">
+              <option value="gain">Gain absolu décroissant</option>
+              <option value="reduction">Réduction relative décroissante</option>
+              <option value="regression">Régressions en premier</option>
+              <option value="before">Avant décroissant</option>
+              <option value="after">Après décroissant</option>
+              <option value="url">URL croissante</option>
+            </select>
+          </label>
+        </div>
+      </div>
+      <div id="chart" role="img" aria-labelledby="chart-title" aria-describedby="scope"></div>
+    </details>
+    <details open>
+      <summary><h2>Comparaison détaillée</h2></summary>
+      <p class="legend"><span>Avant</span><span class="after">Après</span></p>
+      <p class="muted">Variation = après − avant : une valeur négative indique une réduction. Les mini-barres utilisent une échelle commune à toutes les URL affichées.</p>
+      <div class="table-wrap">
+        <table>
+          <caption id="table-caption">Toutes les URL des deux scans</caption>
+          <thead><tr>
+            <th scope="col" aria-sort="none"><button class="sort-button" type="button" data-sort="url">Page</button></th>
+            <th scope="col" id="before-heading" aria-sort="none"><button class="sort-button" type="button" data-sort="before">TTFB avant</button></th>
+            <th scope="col" id="after-heading" aria-sort="none"><button class="sort-button" type="button" data-sort="after">TTFB après</button></th>
+            <th scope="col" id="delta-heading" aria-sort="none"><button class="sort-button" type="button" data-sort="delta">Variation (s)</button></th>
+            <th scope="col" id="reduction-heading" aria-sort="none"><button class="sort-button" type="button" data-sort="reduction">Variation (%)</button></th>
+            <th scope="col" id="visual-heading" aria-sort="none"><button class="sort-button" type="button" data-sort="visual">TTFB visuel</button></th>
+          </tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+    </details>
+  </main>
+  <footer>
+    <p class="muted">Ces mesures concernent la réponse HTTP du document, pas le chargement complet d'une page avec ses images et JavaScript.
+      La synthèse utilise une moyenne par URL sur le même ensemble comparable, sans pondération par nombre de répétitions.
+      Une taille réduite n'implique pas nécessairement une amélioration.</p>
+  </footer>
+  <script>
+    "use strict";
+    const scans = { before: null, after: null };
+    const revisions = { before: 0, after: 0 };
+    let tableSort = null;
+    const numericFields = ["sizeBytes", "connectSeconds", "ttfbSeconds", "totalSeconds"];
+    const $ = id => document.getElementById(id);
+    const number = new Intl.NumberFormat("fr-FR", { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+    const percent = new Intl.NumberFormat("fr-FR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    const integer = value => Number.isSafeInteger(value) && value >= 0;
+    const httpOK = page => page.httpStatus === null || (page.httpStatus >= 200 && page.httpStatus < 300);
+
+    function validateScan(data) {
+      if (!data || data.schemaVersion !== 1 || !Array.isArray(data.pages) ||
+          !data.options || !integer(data.options.repeat) || data.options.repeat < 1 ||
+          typeof data.options.cachebreak !== "boolean" ||
+          !integer(data.selectedUrls) || !integer(data.completedUrls) ||
+          data.completedUrls !== data.pages.length || data.selectedUrls < data.completedUrls ||
+          typeof data.complete !== "boolean" || data.complete !== (data.selectedUrls === data.completedUrls) ||
+          typeof data.resumed !== "boolean" ||
+          typeof data.startedAt !== "string" || typeof data.endedAt !== "string") {
+        throw new Error("Format pageperf invalide ou version non prise en charge.");
+      }
+      const urls = new Set();
+      for (const page of data.pages) {
+        if (!page || typeof page.url !== "string" || !/^https?:\/\/\S+$/i.test(page.url) ||
+            urls.has(page.url) || !integer(page.runs) || page.runs !== data.options.repeat ||
+            !numericFields.every(key => typeof page[key] === "number" && Number.isFinite(page[key]) && page[key] >= 0) ||
+            !(page.httpStatus === null || (Number.isInteger(page.httpStatus) && page.httpStatus >= 100 && page.httpStatus <= 599))) {
+          throw new Error("Résultat invalide : URL dupliquée, métrique, répétitions ou statut HTTP incorrect.");
+        }
+        urls.add(page.url);
+      }
+      return data;
+    }
+
+    function element(tag, text, className) {
+      const node = document.createElement(tag);
+      if (text !== undefined) node.textContent = text;
+      if (className) node.className = className;
+      return node;
+    }
+
+    function format(value, metric) {
+      if (value === null) return "—";
+      return metric === "sizeBytes" ? `${number.format(value / 1000000)} MB` : `${number.format(value)} s`;
+    }
+
+    function reduction(before, after) {
+      return before === 0 ? null : ((before - after) / before) * 100;
+    }
+
+    function tone(value) {
+      return value > 0 ? "positive" : value < 0 ? "negative" : "";
+    }
+
+    function variation(value) {
+      if (value === null) return "—";
+      const change = value === 0 ? 0 : -value;
+      return `${change > 0 ? "+" : ""}${percent.format(change)} %`;
+    }
+
+    function pageLabel(url) {
+      const path = url.replace(/^https?:\/\/[^/]+/i, "").split(/[?#]/)[0];
+      const slug = path.split("/").filter(Boolean).pop();
+      if (!slug) return "Homepage";
+      const event = slug.startsWith("details.");
+      const words = slug.replace(/^details\./, "").replace(/\.html?$/i, "").replace(/[-_]/g, " ");
+      return event ? words.toUpperCase() : words.charAt(0).toUpperCase() + words.slice(1);
+    }
+
+    function miniBars(row, maximum, metric) {
+      const cell = element("td");
+      const bars = element("div", undefined, "mini-bars");
+      bars.setAttribute("role", "img");
+      for (const [value, className] of [[row.before, ""], [row.after, "after"]]) {
+        if (value === null) continue;
+        const bar = element("div", undefined, `mini-bar ${className}`);
+        bar.style.width = `${maximum ? value / maximum * 100 : 0}%`;
+        bars.append(bar);
+        bar.setAttribute("aria-hidden", "true");
+      }
+      bars.setAttribute("aria-label", `Avant : ${format(row.before, metric)} ; après : ${format(row.after, metric)}`);
+      cell.append(bars);
+      return cell;
+    }
+
+    function comparisonRows(before, after, metric) {
+      const left = new Map(before.pages.map(page => [page.url, page]));
+      const right = new Map(after.pages.map(page => [page.url, page]));
+      return [...new Set([...left.keys(), ...right.keys()])].map(url => {
+        const a = left.get(url), b = right.get(url);
+        const comparable = Boolean(a && b && httpOK(a) && httpOK(b));
+        return {
+          url, a, b, comparable,
+          before: a ? a[metric] : null, after: b ? b[metric] : null,
+          gain: comparable ? a[metric] - b[metric] : null,
+          reduction: comparable ? reduction(a[metric], b[metric]) : null,
+          state: !a ? "Absente avant" : !b ? "Absente après" :
+            !comparable ? "Erreur HTTP — exclue" : "Comparable"
+        };
+      });
+    }
+
+    function render() {
+      const ready = Boolean(scans.before && scans.after);
+      $("comparison").hidden = !ready;
+      $("empty").hidden = ready;
+      $("warnings").replaceChildren();
+      $("warnings").hidden = true;
+      if (!ready) return;
+      const before = scans.before, after = scans.after;
+      const metric = $("metric").value;
+      const metricLabel = $("metric").selectedOptions[0].textContent;
+      const secondaryMetric = metric === "totalSeconds" ? "ttfbSeconds" : "totalSeconds";
+      const secondaryLabel = secondaryMetric === "ttfbSeconds" ? "TTFB" : "Temps total";
+      const all = comparisonRows(before, after, metric);
+      const warnings = [];
+      if (before.options.repeat !== after.options.repeat) warnings.push("Le nombre de répétitions diffère entre les scans.");
+      if (before.options.cachebreak !== after.options.cachebreak) warnings.push("L'option cachebreak diffère : les conditions de cache ne sont pas comparables.");
+      if (!before.complete || !after.complete) warnings.push("Au moins un scan est incomplet. Les URL sans résultat ne sont pas assimilées à zéro.");
+      if (before.resumed || after.resumed) warnings.push("Un scan a été repris : ses résultats peuvent provenir de plusieurs sessions. Les dates décrivent la dernière session.");
+      if (all.some(row => !row.a || !row.b)) warnings.push("Certaines URL n'ont un résultat que dans un seul scan ; elles sont exclues de la synthèse.");
+      if (all.some(row => (row.a && !httpOK(row.a)) || (row.b && !httpOK(row.b)))) warnings.push("Les réponses HTTP hors 2xx sont exclues des gains et de la synthèse.");
+      if (all.some(row => row.a?.httpStatus === null || row.b?.httpStatus === null)) warnings.push("Certains statuts HTTP sont inconnus (ancien checkpoint). Vérifiez ces résultats avant de conclure.");
+      for (const warning of warnings) $("warnings").append(element("p", warning));
+      $("warnings").hidden = warnings.length === 0;
+
+      const query = $("filter").value.trim().toLowerCase();
+      const rows = all.filter(row => row.url.toLowerCase().includes(query));
+      const sort = $("sort").value;
+      const chartRows = [...rows];
+      chartRows.sort((a, b) => {
+        if (sort === "url") return a.url.localeCompare(b.url);
+        const key = sort === "regression" ? "gain" : sort;
+        if (a[key] === null) return b[key] === null ? a.url.localeCompare(b.url) : 1;
+        if (b[key] === null) return -1;
+        return (sort === "regression" ? a[key] - b[key] : b[key] - a[key]) || a.url.localeCompare(b.url);
+      });
+      const tableRows = [...rows];
+      if (tableSort) {
+        const value = row => ({
+          url: row.url,
+          before: row.before,
+          after: row.after,
+          delta: row.gain === null ? null : -row.gain,
+          reduction: row.reduction === null ? null : -row.reduction,
+          visual: row.after
+        })[tableSort.key];
+        tableRows.sort((a, b) => {
+          const left = value(a), right = value(b);
+          if (left === null) return right === null ? a.url.localeCompare(b.url) : 1;
+          if (right === null) return -1;
+          const comparison = typeof left === "string" ? left.localeCompare(right) : left - right;
+          return (tableSort.direction === "ascending" ? comparison : -comparison) || a.url.localeCompare(b.url);
+        });
+      }
+      for (const heading of document.querySelectorAll(".table-wrap th[aria-sort]")) heading.setAttribute("aria-sort", "none");
+      if (tableSort) {
+        const heading = document.querySelector(`.table-wrap button[data-sort="${tableSort.key}"]`).parentElement;
+        heading.setAttribute("aria-sort", tableSort.direction);
+      }
+      const comparable = rows.filter(row => row.comparable);
+      const count = comparable.length;
+      const average = (side, field) => count ? comparable.reduce((sum, row) => sum + row[side][field] / count, 0) : null;
+      const avgBefore = average("a", metric), avgAfter = average("b", metric);
+      const secondaryBefore = average("a", secondaryMetric), secondaryAfter = average("b", secondaryMetric);
+      const saved = count ? avgBefore - avgAfter : null;
+      const rate = count ? reduction(avgBefore, avgAfter) : null;
+      const secondaryRate = count ? reduction(secondaryBefore, secondaryAfter) : null;
+      const improved = comparable.filter(row => row.gain > 0).length;
+      const regressed = comparable.filter(row => row.gain < 0).length;
+      const unchanged = comparable.filter(row => row.gain === 0).length;
+      $("summary").replaceChildren();
+      for (const [label, value, detail, className] of [
+        [`${metricLabel} moyen / URL`, `${format(avgBefore, metric)} → ${format(avgAfter, metric)}`, variation(rate), tone(saved)],
+        [`${secondaryLabel} moyen / URL`, `${format(secondaryBefore, secondaryMetric)} → ${format(secondaryAfter, secondaryMetric)}`,
+          variation(secondaryRate), tone(secondaryRate)],
+        ["Pages améliorées", `${improved} / ${count}`,
+          `${regressed} régression(s) · ${unchanged} identique(s) sur la mesure sélectionnée`, ""],
+        [`Gain moyen absolu — ${metricLabel}`, format(saved, metric),
+          `Moyenne non pondérée des ${count} URL comparables`, ""]
+      ]) {
+        const card = element("div", undefined, "card");
+        card.append(element("span", label), element("strong", value, "value"), element("small", detail, className));
+        $("summary").append(card);
+      }
+      $("scope").textContent = `${rows.length} URL affichées sur ${all.length} ; ${count} comparables après filtrage. Réduction = (avant − après) / avant × 100 ; non définie si avant = 0.`;
+      $("table-caption").textContent = `${rows.length} URL — ${metricLabel}`;
+      $("chart-title").textContent = `Gains relatifs — ${metricLabel}`;
+      document.querySelector('[data-sort="before"]').textContent = `${metricLabel} avant`;
+      document.querySelector('[data-sort="after"]').textContent = `${metricLabel} après`;
+      document.querySelector('[data-sort="delta"]').textContent = `Variation (${metric === "sizeBytes" ? "MB" : "s"})`;
+      document.querySelector('[data-sort="visual"]').textContent = `${metricLabel} visuel`;
+      $("rows").replaceChildren();
+      $("chart").replaceChildren();
+      let maximum = 0;
+      for (const row of rows) maximum = Math.max(maximum, row.before ?? 0, row.after ?? 0);
+      for (const row of tableRows) {
+        const tr = element("tr");
+        const urlCell = element("td");
+        const status = page => page ? `HTTP ${page.httpStatus ?? "inconnu"}, ${page.runs} mesure(s)` : "sans résultat";
+        urlCell.append(element("span", pageLabel(row.url), "page-name"), element("small", row.url));
+        urlCell.setAttribute("title", `Avant : ${status(row.a)} · Après : ${status(row.b)}`);
+        if (!row.comparable) urlCell.append(element("small", `${row.state} · Avant : ${status(row.a)} · Après : ${status(row.b)}`, "page-state"));
+        else if (row.a.httpStatus === null || row.b.httpStatus === null) urlCell.append(element("small", "Statut HTTP inconnu", "page-state"));
+        tr.append(urlCell, element("td", format(row.before, metric)), element("td", format(row.after, metric)),
+          element("td", format(row.gain === null ? null : row.gain === 0 ? 0 : -row.gain, metric), tone(row.gain)),
+          element("td", variation(row.reduction), tone(row.gain)),
+          miniBars(row, maximum, metric));
+        $("rows").append(tr);
+      }
+      for (const row of chartRows) {
+        if (!row.comparable) continue;
+        const chartRow = element("div", undefined, "chart-row");
+        const track = element("div", undefined, "bar-track");
+        const bar = element("div", undefined, `bar ${row.gain < 0 ? "regression" : ""}`);
+        bar.style.width = `${row.reduction === null ? 0 : Math.min(Math.abs(row.reduction), 100)}%`;
+        track.append(bar);
+        const description = `${row.url}\n${metricLabel}\nAvant : ${format(row.before, metric)}\nAprès : ${format(row.after, metric)}\nVariation : ${variation(row.reduction)}`;
+        chartRow.setAttribute("title", description);
+        chartRow.setAttribute("aria-label", description);
+        chartRow.append(element("div", pageLabel(row.url), "chart-label"), track,
+          element("span", variation(row.reduction), "bar-value"));
+        $("chart").append(chartRow);
+      }
+      if (!count) $("chart").append(element("p", "Aucune URL comparable pour cette sélection."));
+    }
+
+    for (const side of ["before", "after"]) {
+      $(side).addEventListener("change", async () => {
+        const revision = ++revisions[side];
+        scans[side] = null;
+        const info = $(`${side}-info`);
+        info.className = "metadata";
+        const file = $(side).files[0];
+        info.textContent = file ? "Chargement…" : "Aucun fichier chargé.";
+        render();
+        if (!file) return;
+        try {
+          const data = validateScan(JSON.parse(await file.text()));
+          if (revision !== revisions[side]) return;
+          scans[side] = data;
+          info.textContent = `${file.name} · ${data.startedAt} → ${data.endedAt} · ${data.completedUrls}/${data.selectedUrls} URL · ${data.options.repeat} mesure(s)/URL · cachebreak ${data.options.cachebreak ? "activé" : "désactivé"}`;
+        } catch (error) {
+          if (revision !== revisions[side]) return;
+          info.className = "metadata error";
+          info.textContent = `Impossible de charger ${file.name} : ${error.message}`;
+        }
+        render();
+      });
+    }
+    for (const button of document.querySelectorAll(".table-wrap .sort-button")) {
+      button.addEventListener("click", () => {
+        const key = button.dataset.sort;
+        tableSort = {
+          key,
+          direction: tableSort?.key === key && tableSort.direction === "ascending" ? "descending" : "ascending"
+        };
+        render();
+      });
+    }
+    for (const id of ["metric", "filter", "sort"]) $(id).addEventListener("input", render);
+  </script>
+</body>
+</html>
