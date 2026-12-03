@@ -37,6 +37,10 @@
     .controls input, .controls select { display: block; margin-top: 6px; border: 1px solid #395170; border-radius: 6px; background: #0e1929; color: inherit; }
     .controls label:nth-child(2) { flex: 1; min-width: 180px; }
     .controls input { width: 100%; }
+    .comparison-options { position: sticky; top: 0; z-index: 2; background: #192b42; border-color: #496789; box-shadow: 0 4px 12px #0006; }
+    .comparison-options > summary { font-weight: 700; }
+    .comparison-options > .controls { margin-top: 16px; }
+    .results-section > summary { position: sticky; top: var(--options-height, 0px); z-index: 1; margin: -16px -16px 0; padding: 16px; background: #131f31; border-radius: 12px; }
     .chart-options { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 14px 16px; margin: 16px 0 22px; background: #1d3049; border: 1px solid #496789; border-radius: 9px; }
     .chart-options > p { margin: 0; }
     .chart-options .controls { flex: 0 0 auto; }
@@ -57,9 +61,11 @@
     table { border-collapse: collapse; width: 100%; font-size: .9rem; }
     th, td { padding: 12px 10px; text-align: left; border-bottom: 1px solid #29394f; font-variant-numeric: tabular-nums; }
     th { white-space: nowrap; color: #aebdd3; font-size: .8rem; }
+    .table-wrap thead { position: relative; z-index: 1; background: #192b42; }
     .sort-button { border: 0; padding: 0; background: none; color: inherit; font: inherit; font-weight: inherit; cursor: pointer; }
-    th[aria-sort="ascending"] .sort-button::after { content: " \2191"; }
-    th[aria-sort="descending"] .sort-button::after { content: " \2193"; }
+    .sort-button[data-direction="ascending"]::after { content: " \2191"; }
+    .sort-button[data-direction="descending"]::after { content: " \2193"; }
+    .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
     th:first-child, td:first-child { width: 24%; min-width: 220px; max-width: 300px; overflow-wrap: anywhere; }
     td:not(:first-child) { white-space: nowrap; }
     td small { display: block; margin-top: 4px; font-size: .65rem; white-space: normal; color: #9cacc4; }
@@ -78,7 +84,7 @@
       .chart-row { grid-template-columns: minmax(0, 1fr) 64px; gap: 6px; margin: 16px 0; }
       .chart-label { grid-column: 1 / -1; }
     }
-    @media print { body { padding: 0; } .imports, .controls { display: none; } section, details, .card { break-inside: avoid; } }
+    @media print { body { padding: 0; } .imports, .controls, .comparison-options { display: none; } .results-section > summary { position: static; } .table-wrap thead { transform: none !important; } section, details, .card { break-inside: avoid; } }
   </style>
 </head>
 <body>
@@ -99,20 +105,23 @@
   <section id="warnings" role="status" hidden></section>
   <p id="empty">Sélectionnez les deux fichiers pour afficher la comparaison.</p>
   <main id="comparison" hidden>
-    <section class="controls" aria-label="Options de comparaison">
-      <label for="metric">Mesure
-        <select id="metric">
-          <option value="ttfbSeconds">TTFB</option>
-          <option value="totalSeconds">Temps total</option>
-          <option value="connectSeconds">Temps de connexion</option>
-          <option value="sizeBytes">Taille téléchargée</option>
-        </select>
-      </label>
-      <label for="filter">Filtrer les URL<input id="filter" type="search" placeholder="Ex. /events"></label>
-    </section>
+    <details id="comparison-options" class="comparison-options" open>
+      <summary>Mesure et filtre</summary>
+      <div class="controls">
+        <label for="metric">Mesure
+          <select id="metric">
+            <option value="ttfbSeconds">TTFB</option>
+            <option value="totalSeconds">Temps total</option>
+            <option value="connectSeconds">Temps de connexion</option>
+            <option value="sizeBytes">Taille téléchargée</option>
+          </select>
+        </label>
+        <label for="filter">Filtrer les URL<input id="filter" type="search" placeholder="Ex. /events"></label>
+      </div>
+    </details>
     <div id="summary" class="summary" aria-live="polite"></div>
     <p id="scope" class="muted"></p>
-    <details open>
+    <details class="results-section" open>
       <summary><h2 id="chart-title">Gains relatifs de TTFB</h2></summary>
       <div class="chart-options">
         <p class="muted">Variation après / avant : baisse en vert, hausse en rose. Échelle de 0 à 100 % en valeur absolue ; les hausses supérieures à 100 % sont plafonnées visuellement. Une référence nulle ne permet pas de calculer un pourcentage.</p>
@@ -131,20 +140,21 @@
       </div>
       <div id="chart" role="img" aria-labelledby="chart-title" aria-describedby="scope"></div>
     </details>
-    <details open>
+    <details id="detailed-comparison" class="results-section" open>
       <summary><h2>Comparaison détaillée</h2></summary>
       <p class="legend"><span>Avant</span><span class="after">Après</span></p>
-      <p class="muted">Variation = après − avant : une valeur négative indique une réduction. Les mini-barres utilisent une échelle commune à toutes les URL affichées.</p>
+      <p class="muted">Variation = après − avant : une valeur négative indique une réduction. Les mini-barres utilisent une échelle commune à toutes les URL affichées. Cliquez sur un titre pour trier, puis cliquez à nouveau pour inverser l'ordre. « Page » trie par nom affiché, puis par URL en cas d'égalité ; « URL » trie par URL complète. La colonne visuelle n'est pas triable.</p>
+      <span id="sort-description" class="visually-hidden"></span>
       <div class="table-wrap">
         <table>
           <caption id="table-caption">Toutes les URL des deux scans</caption>
           <thead><tr>
-            <th scope="col" aria-sort="none"><button class="sort-button" type="button" data-sort="url">Page</button></th>
+            <th scope="col" aria-sort="none"><button class="sort-button" type="button" data-sort="page">Page</button> / <button class="sort-button" type="button" data-sort="url">URL</button></th>
             <th scope="col" id="before-heading" aria-sort="none"><button class="sort-button" type="button" data-sort="before">TTFB avant</button></th>
             <th scope="col" id="after-heading" aria-sort="none"><button class="sort-button" type="button" data-sort="after">TTFB après</button></th>
             <th scope="col" id="delta-heading" aria-sort="none"><button class="sort-button" type="button" data-sort="delta">Variation (s)</button></th>
             <th scope="col" id="reduction-heading" aria-sort="none"><button class="sort-button" type="button" data-sort="reduction">Variation (%)</button></th>
-            <th scope="col" id="visual-heading" aria-sort="none"><button class="sort-button" type="button" data-sort="visual">TTFB visuel</button></th>
+            <th scope="col" id="visual-heading">TTFB visuel</th>
           </tr></thead>
           <tbody id="rows"></tbody>
         </table>
@@ -163,6 +173,38 @@
     let tableSort = null;
     const numericFields = ["sizeBytes", "connectSeconds", "ttfbSeconds", "totalSeconds"];
     const $ = id => document.getElementById(id);
+    const tableHeader = document.querySelector(".table-wrap thead");
+    const detailedComparison = $("detailed-comparison");
+    let tableHeaderOffset = 0;
+    let headerUpdatePending = false;
+    // The horizontal scrolling container prevents CSS sticky from following the page.
+    function scheduleTableHeaderUpdate() {
+      if (headerUpdatePending) return;
+      headerUpdatePending = true;
+      requestAnimationFrame(() => {
+        headerUpdatePending = false;
+        if ($("comparison").hidden || !detailedComparison.open) {
+          tableHeaderOffset = 0;
+        } else {
+          const header = tableHeader.getBoundingClientRect();
+          const table = tableHeader.closest("table").getBoundingClientRect();
+          const top = header.top - tableHeaderOffset;
+          const stickyTop = detailedComparison.querySelector("summary").getBoundingClientRect().bottom;
+          tableHeaderOffset = Math.max(0, Math.min(stickyTop - top, table.bottom - header.height - top));
+        }
+        tableHeader.style.transform = `translateY(${tableHeaderOffset}px)`;
+      });
+    }
+    function updateOptionsHeight() {
+      $("comparison").style.setProperty("--options-height", `${$("comparison-options").getBoundingClientRect().height}px`);
+      scheduleTableHeaderUpdate();
+    }
+    new ResizeObserver(updateOptionsHeight).observe($("comparison-options"));
+    $("comparison-options").addEventListener("toggle", updateOptionsHeight);
+    new ResizeObserver(scheduleTableHeaderUpdate).observe($("comparison"));
+    detailedComparison.addEventListener("toggle", scheduleTableHeaderUpdate);
+    window.addEventListener("scroll", scheduleTableHeaderUpdate, { passive: true });
+    window.addEventListener("resize", scheduleTableHeaderUpdate);
     const number = new Intl.NumberFormat("fr-FR", { minimumFractionDigits: 3, maximumFractionDigits: 3 });
     const percent = new Intl.NumberFormat("fr-FR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
     const integer = value => Number.isSafeInteger(value) && value >= 0;
@@ -264,6 +306,7 @@
       const ready = Boolean(scans.before && scans.after);
       $("comparison").hidden = !ready;
       $("empty").hidden = ready;
+      scheduleTableHeaderUpdate();
       $("warnings").replaceChildren();
       $("warnings").hidden = true;
       if (!ready) return;
@@ -298,12 +341,12 @@
       const tableRows = [...rows];
       if (tableSort) {
         const value = row => ({
+          page: pageLabel(row.url),
           url: row.url,
           before: row.before,
           after: row.after,
           delta: row.gain === null ? null : -row.gain,
-          reduction: row.reduction === null ? null : -row.reduction,
-          visual: row.after
+          reduction: row.reduction === null ? null : -row.reduction
         })[tableSort.key];
         tableRows.sort((a, b) => {
           const left = value(a), right = value(b);
@@ -313,10 +356,17 @@
           return (tableSort.direction === "ascending" ? comparison : -comparison) || a.url.localeCompare(b.url);
         });
       }
-      for (const heading of document.querySelectorAll(".table-wrap th[aria-sort]")) heading.setAttribute("aria-sort", "none");
+      for (const button of document.querySelectorAll(".table-wrap .sort-button")) {
+        delete button.dataset.direction;
+        button.removeAttribute("aria-describedby");
+        button.parentElement.removeAttribute("aria-sort");
+      }
       if (tableSort) {
-        const heading = document.querySelector(`.table-wrap button[data-sort="${tableSort.key}"]`).parentElement;
-        heading.setAttribute("aria-sort", tableSort.direction);
+        const button = document.querySelector(`.table-wrap button[data-sort="${tableSort.key}"]`);
+        button.dataset.direction = tableSort.direction;
+        $("sort-description").textContent = `Tri ${tableSort.direction === "ascending" ? "croissant" : "décroissant"}`;
+        button.setAttribute("aria-describedby", "sort-description");
+        button.parentElement.setAttribute("aria-sort", tableSort.direction);
       }
       const comparable = rows.filter(row => row.comparable);
       const count = comparable.length;
@@ -349,20 +399,20 @@
       document.querySelector('[data-sort="before"]').textContent = `${metricLabel} avant`;
       document.querySelector('[data-sort="after"]').textContent = `${metricLabel} après`;
       document.querySelector('[data-sort="delta"]').textContent = `Variation (${metric === "sizeBytes" ? "MB" : "s"})`;
-      document.querySelector('[data-sort="visual"]').textContent = `${metricLabel} visuel`;
+      $("visual-heading").textContent = `${metricLabel} visuel`;
       $("rows").replaceChildren();
       $("chart").replaceChildren();
       let maximum = 0;
       for (const row of rows) maximum = Math.max(maximum, row.before ?? 0, row.after ?? 0);
       for (const row of tableRows) {
         const tr = element("tr");
-        const urlCell = element("td");
+        const pageCell = element("td");
         const status = page => page ? `HTTP ${page.httpStatus ?? "inconnu"}, ${page.runs} mesure(s)` : "sans résultat";
-        urlCell.append(element("span", pageLabel(row.url), "page-name"), element("small", row.url));
-        urlCell.setAttribute("title", `Avant : ${status(row.a)} · Après : ${status(row.b)}`);
-        if (!row.comparable) urlCell.append(element("small", `${row.state} · Avant : ${status(row.a)} · Après : ${status(row.b)}`, "page-state"));
-        else if (row.a.httpStatus === null || row.b.httpStatus === null) urlCell.append(element("small", "Statut HTTP inconnu", "page-state"));
-        tr.append(urlCell, element("td", format(row.before, metric)), element("td", format(row.after, metric)),
+        pageCell.append(element("span", pageLabel(row.url), "page-name"), element("small", row.url));
+        pageCell.setAttribute("title", `Avant : ${status(row.a)} · Après : ${status(row.b)}`);
+        if (!row.comparable) pageCell.append(element("small", `${row.state} · Avant : ${status(row.a)} · Après : ${status(row.b)}`, "page-state"));
+        else if (row.a.httpStatus === null || row.b.httpStatus === null) pageCell.append(element("small", "Statut HTTP inconnu", "page-state"));
+        tr.append(pageCell, element("td", format(row.before, metric)), element("td", format(row.after, metric)),
           element("td", format(row.gain === null ? null : row.gain === 0 ? 0 : -row.gain, metric), tone(row.gain)),
           element("td", variation(row.reduction), tone(row.gain)),
           miniBars(row, maximum, metric));
